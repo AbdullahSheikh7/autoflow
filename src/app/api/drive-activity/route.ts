@@ -4,66 +4,106 @@ import { google } from "googleapis";
 import { NextResponse } from "next/server";
 import { v4 as uuidv4 } from "uuid";
 
+export const runtime = "nodejs";
+
+const getBaseUrl = () =>
+  (
+    process.env.NEXT_ENVIRONMENT === "development" && process.env.NGROK_URI
+      ? process.env.NGROK_URI
+      : process.env.NEXT_PUBLIC_URL
+  )?.replace(/\/$/, "");
+
 export const GET = async () => {
-  const oauth2Client = new google.auth.OAuth2(
-    process.env.GOOGLE_CLIENT_ID,
-    process.env.GOOGLE_CLIENT_SECRET,
-    process.env.OAUTH2_REDIRECT_URI,
-  );
+  try {
+    const oauth2Client = new google.auth.OAuth2(
+      process.env.GOOGLE_CLIENT_ID,
+      process.env.GOOGLE_CLIENT_SECRET,
+      process.env.OAUTH2_REDIRECT_URI,
+    );
 
-  const { userId } = await auth();
+    const { userId } = await auth();
 
-  if (!userId) {
-    return NextResponse.json({ message: "User not found" });
-  }
+    if (!userId) {
+      return NextResponse.json(
+        { message: "User not found" },
+        { status: 401 },
+      );
+    }
 
-  const clerkResponse = await (
-    await clerkClient()
-  ).users.getUserOauthAccessToken(userId, "google");
+    const clerkResponse = await (
+      await clerkClient()
+    ).users.getUserOauthAccessToken(userId, "google");
 
-  const accessToken = clerkResponse.data[0].token;
+    const accessToken = clerkResponse.data?.[0]?.token;
 
-  oauth2Client.setCredentials({
-    access_token: accessToken,
-  });
+    if (!accessToken) {
+      return NextResponse.json(
+        { message: "Google Drive is not connected. Reconnect it and try again." },
+        { status: 400 },
+      );
+    }
 
-  const drive = google.drive({ version: "v3", auth: oauth2Client });
+    oauth2Client.setCredentials({ access_token: accessToken });
 
-  const channelId = uuidv4();
+    const drive = google.drive({ version: "v3", auth: oauth2Client });
 
-  const startPageTokenRes = await drive.changes.getStartPageToken({});
-  const startPageToken = startPageTokenRes.data.startPageToken;
+    const startPageTokenRes = await drive.changes.getStartPageToken({});
+    const startPageToken = startPageTokenRes.data.startPageToken;
 
-  if (startPageToken === null) {
-    throw new Error("startPageToken is unexpectedly null");
-  }
+    if (!startPageToken) {
+      throw new Error("Could not obtain a Google Drive page token");
+    }
 
-  const listener = await drive.changes.watch({
-    pageToken: startPageToken,
-    supportsAllDrives: true,
-    supportsTeamDrives: true,
-    requestBody: {
-      id: channelId,
-      type: "webhook",
-      address: `${process.env.NEXT_ENVIRONMENT === "development" ? process.env.NGROK_URI : process.env.NEXT_PUBLIC_URL}/api/drive-activity/notification`,
-      kind: "api#channel",
-    },
-  });
+    const baseUrl = getBaseUrl();
+    if (!baseUrl) {
+      throw new Error("NEXT_PUBLIC_URL is not configured");
+    }
 
-  if (listener.status === 200) {
-    const channelStored = await db.user.updateMany({
-      where: {
-        clerkId: userId,
-      },
-      data: {
-        googleResourceId: listener.data.resourceId,
+    const channelToken = uuidv4();
+    const channelId = uuidv4();
+
+    const listener = await drive.changes.watch({
+      pageToken: startPageToken,
+      supportsAllDrives: true,
+      supportsTeamDrives: true,
+      requestBody: {
+        id: channelId,
+        type: "webhook",
+        address: `${baseUrl}/api/drive-activity/notification`,
+        token: channelToken,
+        kind: "api#channel",
       },
     });
 
-    if (channelStored) {
-      return new NextResponse("Listening to changes...");
-    }
-  }
+    const resourceId = listener.data.resourceId;
+    const expiration = listener.data.expiration;
 
-  return new NextResponse("Oops! Something went wrong, try again");
+    if (!resourceId) {
+      throw new Error("Google did not return a channel resource id");
+    }
+
+    await db.user.updateMany({
+      where: { clerkId: userId },
+      data: {
+        googleResourceId: resourceId,
+        googleChannelToken: channelToken,
+        googleChannelExpiresAt: expiration
+          ? new Date(Number(expiration))
+          : null,
+      },
+    });
+
+    return new NextResponse("Listening to changes...");
+  } catch (error) {
+    console.error("Could not create Drive listener:", error);
+    return NextResponse.json(
+      {
+        message:
+          error instanceof Error
+            ? error.message
+            : "Could not create the Drive listener",
+      },
+      { status: 500 },
+    );
+  }
 };

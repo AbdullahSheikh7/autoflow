@@ -1,6 +1,7 @@
 "use server";
 
 import { db } from "@/lib/db";
+import { ensureUser } from "@/lib/user";
 import { Option } from "@/store";
 import { currentUser } from "@clerk/nextjs/server";
 import axios from "axios";
@@ -13,121 +14,126 @@ export const onSlackConnect = async (
   bot_user_id: string,
   team_id: string,
   team_name: string,
-  user_id: string
+  _user_id: string,
 ): Promise<void> => {
-  if (!slack_access_token) return;
+  const user = await currentUser();
+  if (!user || !slack_access_token) return;
+  await ensureUser();
 
-  const slackConnection = await db.slack.findFirst({
-    where: { slackAccessToken: slack_access_token },
-    include: { connections: true },
+  const existing = await db.slack.findFirst({
+    where: { userId: user.id },
   });
 
-  if (!slackConnection) {
-    await db.slack.create({
+  if (existing) {
+    await db.slack.update({
+      where: { id: existing.id },
       data: {
-        userId: user_id,
-        appId: app_id,
-        authedUserId: authed_user_id,
-        authedUserToken: authed_user_token,
+        appId: app_id || existing.appId,
+        authedUserId: authed_user_id || existing.authedUserId,
+        authedUserToken: authed_user_token || existing.authedUserToken,
         slackAccessToken: slack_access_token,
-        botUserId: bot_user_id,
-        teamId: team_id,
-        teamName: team_name,
-        connections: {
-          create: {
-            userId: user_id,
-            type: "Slack",
-          },
-        },
+        botUserId: bot_user_id || existing.botUserId,
+        teamId: team_id || existing.teamId,
+        teamName: team_name || existing.teamName,
       },
     });
+    return;
   }
+
+  await db.slack.create({
+    data: {
+      userId: user.id,
+      appId: app_id,
+      authedUserId: authed_user_id,
+      authedUserToken: authed_user_token,
+      slackAccessToken: slack_access_token,
+      botUserId: bot_user_id,
+      teamId: team_id,
+      teamName: team_name,
+      connections: {
+        create: {
+          userId: user.id,
+          type: "Slack",
+        },
+      },
+    },
+  });
 };
 
 export const getSlackConnection = async () => {
   const user = await currentUser();
-  if (user) {
-    return await db.slack.findFirst({
-      where: {
-        userId: user.id,
-      },
-    });
-  }
-  return null;
+  if (!user) return null;
+
+  return db.slack.findFirst({
+    where: { userId: user.id },
+  });
 };
 
 export const listBotChannels = async (
-  slackAccessToken: string
+  slackAccessToken: string,
 ): Promise<Option[]> => {
   const url = `https://slack.com/api/conversations.list?${new URLSearchParams({
     types: "public_channel,private_channel",
     limit: "200",
   })}`;
 
-  try {
-    const { data } = await axios.get(url, {
-      headers: {
-        Authorization: `Bearer ${slackAccessToken}`,
-      },
-    });
+  const { data } = await axios.get(url, {
+    headers: {
+      Authorization: `Bearer ${slackAccessToken}`,
+    },
+  });
 
-    if (!data.ok) throw new Error(data.error);
+  if (!data.ok) throw new Error(data.error);
 
-    if (!data?.channels?.length) return [];
-
-    return data.channels
-      .filter((ch: any) => ch.is_member)
-      .map((ch: any) => {
-        return { label: ch.name, value: ch.id };
-      });
-  } catch (error: any) {
-    console.error("Error listing bot channels: ", error.message);
-    throw error;
-  }
+  return (data.channels ?? [])
+    .filter((channel: { is_member: boolean }) => channel.is_member)
+    .map((channel: { name: string; id: string }) => ({
+      label: channel.name,
+      value: channel.id,
+    }));
 };
 
 const postMessageInSlackChannel = async (
   slackAccessToken: string,
   slackChannel: string,
-  content: string
-): Promise<void> => {
-  try {
-    await axios.post(
-      "https://slack.com/api/chat.postMessage",
-      { channel: slackChannel, text: content },
-      {
-        headers: {
-          Authorization: `Bearer ${slackAccessToken}`,
-          "Content-Type": "application/json;charset=utf-8",
-        },
-      }
-    );
-  } catch (error: any) {
-    console.error(
-      `Error posting message to Slack channel ${slackChannel}: `,
-      error?.response?.data || error.message
-    );
+  content: string,
+) => {
+  const { data } = await axios.post(
+    "https://slack.com/api/chat.postMessage",
+    { channel: slackChannel, text: content },
+    {
+      headers: {
+        Authorization: `Bearer ${slackAccessToken}`,
+        "Content-Type": "application/json;charset=utf-8",
+      },
+    },
+  );
+
+  if (!data?.ok) {
+    throw new Error(data?.error ?? "Slack rejected the message");
   }
 };
 
 export const postMessageToSlack = async (
   slackAccessToken: string,
   selectedSlackChannels: Option[],
-  content: string
+  content: string,
 ): Promise<{ message: string }> => {
   if (!content) return { message: "Content is empty" };
-  if (!selectedSlackChannels.length) return { message: "Channel not selected" };
+  if (!selectedSlackChannels.length)
+    return { message: "Channel not selected" };
 
   try {
-    selectedSlackChannels
-      .map((channel) => channel.value)
-      .forEach((channel) => {
-        postMessageInSlackChannel(slackAccessToken, channel, content);
-      });
+    for (const channel of selectedSlackChannels) {
+      await postMessageInSlackChannel(
+        slackAccessToken,
+        channel.value,
+        content,
+      );
+    }
+    return { message: "success" };
   } catch (error) {
-    console.log(error);
+    console.error("Slack message failed:", error);
     return { message: "Message could not be sent to Slack" };
   }
-
-  return { message: "success" };
 };

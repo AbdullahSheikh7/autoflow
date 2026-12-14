@@ -9,8 +9,8 @@ import { onPaymentDetails } from "@/app/(main)/(pages)/billing/_actions/payment-
 import { useEffect } from "react";
 
 const infobarOptions: TooltipItem[] = [
-  { name: "Contact Support", component: Headphones, href: "/support" },
-  { name: "Guide", component: Book, href: "/guide" },
+  { name: "Contact Support", component: Headphones, href: "/contact" },
+  { name: "Guide", component: Book, href: "/docs" },
 ];
 
 const Infobar = () => {
@@ -37,7 +37,7 @@ const Infobar = () => {
           <span>Unlimited</span>
         ) : (
           <span>
-            {credits}/{tier === "Free" ? "10" : tier === "Pro" && "100"}
+            {credits}/{tier === "Pro" ? "100" : "10"}
           </span>
         )}
       </span>

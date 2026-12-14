@@ -1,33 +1,24 @@
 import { useEditor } from "@/providers/editor-provider";
-import { Handle, HandleProps, useStore } from "@xyflow/react";
-import React, { CSSProperties } from "react";
-
-const debugSelector = (s: any) => {
-  console.log("Full state:", s);
-  return s;
-};
+import { Handle, HandleProps } from "@xyflow/react";
+import { CSSProperties } from "react";
 
 type Props = HandleProps & { style?: CSSProperties };
 
 const CustomHandle = (props: Props) => {
   const { state } = useEditor();
 
-  // WIP: WTF is this?
-  // const fullState = useStore(debugSelector);
-  // console.log(fullState);
-
   return (
     <Handle
       {...props}
       isValidConnection={(e) => {
         const sourcesFromHandleInState = state.editor.edges.filter(
-          (edge) => edge.source === e.source
+          (edge) => edge.source === e.source,
         ).length;
         const sourceNode = state.editor.elements.find(
-          (node) => node.id === e.source
+          (node) => node.id === e.source,
         );
         const targetFromHandleInState = state.editor.edges.filter(
-          (edge) => edge.target === e.target
+          (edge) => edge.target === e.target,
         ).length;
 
         if (targetFromHandleInState === 1) return false;

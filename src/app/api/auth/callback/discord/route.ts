@@ -1,20 +1,32 @@
 import axios from "axios";
 import { NextRequest, NextResponse } from "next/server";
-import url from "url";
+import { auth } from "@clerk/nextjs/server";
+import { onDiscordConnect } from "@/app/(main)/(pages)/connections/_actions/discord-connetion";
+
+export const runtime = "nodejs";
+
+const baseUrl = () =>
+  (process.env.NEXT_PUBLIC_URL || "http://localhost:3000").replace(/\/$/, "");
 
 export const GET = async (req: NextRequest) => {
-  const code = req.nextUrl.searchParams.get("code");
+  const { userId } = await auth();
+  if (!userId) {
+    return NextResponse.redirect(`${baseUrl()}/sign-in`);
+  }
 
-  if (code) {
-    const data = new url.URLSearchParams();
-    data.append("client_id", process.env.DISCORD_CLIENT_ID!);
-    data.append("client_secret", process.env.DISCORD_CLIENT_SECRET!);
-    data.append("grant_type", "authorization_code");
-    data.append(
-      "redirect_uri",
-      `${process.env.NEXT_PUBLIC_URL}/api/auth/callback/discord`
-    );
-    data.append("code", code.toString());
+  const code = req.nextUrl.searchParams.get("code");
+  if (!code) {
+    return NextResponse.redirect(`${baseUrl()}/connections?error=discord`);
+  }
+
+  try {
+    const data = new URLSearchParams({
+      client_id: process.env.DISCORD_CLIENT_ID!,
+      client_secret: process.env.DISCORD_CLIENT_SECRET!,
+      grant_type: "authorization_code",
+      redirect_uri: `${baseUrl()}/api/auth/callback/discord`,
+      code,
+    });
 
     const output = await axios.post(
       "https://discord.com/api/oauth2/token",
@@ -23,29 +35,35 @@ export const GET = async (req: NextRequest) => {
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
         },
-      }
+      },
     );
 
-    if (output.data) {
-      const access = output.data.access_token;
-      const UserGuilds: any = await axios.get(
-        `https://discord.com/api/users/@me/guilds`,
-        {
-          headers: {
-            Authorization: `Bearer ${access}`,
-          },
-        }
-      );
-
-      const UserGuild = UserGuilds.data.filter(
-        (guild: any) => guild.id === output.data.webhook.guild_id
-      );
-
-      return NextResponse.redirect(
-        `${process.env.NEXT_PUBLIC_URL}/connections?webhook_id=${output.data.webhook.id}&webhook_url=${output.data.webhook.url}&webhook_name=${output.data.webhook.name}&guild_id=${output.data.webhook.guild_id}&guild_name=${UserGuild[0].name}&channel_id=${output.data.webhook.channel_id}`
-      );
+    const webhook = output.data?.webhook;
+    if (!webhook) {
+      return NextResponse.redirect(`${baseUrl()}/connections?error=discord`);
     }
 
-    return NextResponse.redirect(`${process.env.NEXT_PUBLIC_URL}/connections`);
+    const guilds = await axios.get("https://discord.com/api/users/@me/guilds", {
+      headers: { Authorization: `Bearer ${output.data.access_token}` },
+    });
+
+    const guild = guilds.data?.find(
+      (item: { id: string }) => item.id === webhook.guild_id,
+    );
+
+    await onDiscordConnect(
+      webhook.channel_id ?? "",
+      webhook.id,
+      webhook.name ?? "",
+      webhook.url,
+      userId,
+      guild?.name ?? "",
+      webhook.guild_id ?? "",
+    );
+
+    return NextResponse.redirect(`${baseUrl()}/connections?connected=discord`);
+  } catch (error) {
+    console.error("Discord connection failed:", error);
+    return NextResponse.redirect(`${baseUrl()}/connections?error=discord`);
   }
 };

@@ -6,9 +6,10 @@ import React from "react";
 
 const MoreCredits = () => {
   const { credits } = useBilling();
-  return credits !== "0" ? (
-    <></>
-  ) : (
+
+  if (credits !== "0") return null;
+
+  return (
     <Card>
       <CardContent className="p-6">
         <CardDescription>You are out of credits</CardDescription>

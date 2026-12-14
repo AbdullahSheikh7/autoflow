@@ -13,7 +13,6 @@ type Props = {
   icon: string;
   title: ConnectionTypes;
   description: string;
-  callback?: () => void;
   connected: Record<ConnectionTypes, boolean>;
 };
 
@@ -23,10 +22,7 @@ const ConnectionCard = ({
   icon,
   title,
   type,
-  callback,
 }: Props) => {
-  if (callback) callback();
-
   return (
     <Card className="flex flex-row w-full items-center justify-between">
       <CardHeader className="flex w-full flex-col gap-4">
@@ -55,14 +51,14 @@ const ConnectionCard = ({
               title === "Discord"
                 ? process.env.NEXT_PUBLIC_DISCORD_REDIRECT!
                 : title === "Notion"
-                ? process.env.NEXT_PUBLIC_NOTION_AUTH_URL!
-                : title === "Slack"
-                ? process.env.NEXT_PUBLIC_SLACK_REDIRECT!
-                : "#"
+                  ? process.env.NEXT_PUBLIC_NOTION_AUTH_URL!
+                  : title === "Slack"
+                    ? process.env.NEXT_PUBLIC_SLACK_REDIRECT!
+                    : "/workflows"
             }
             className="rounded-lg bg-primary p-2 font-bold text-primary-foreground"
           >
-            Connect
+            {title === "Google Drive" ? "Set up in editor" : "Connect"}
           </Link>
         )}
       </div>

@@ -19,7 +19,6 @@ import GoogleFileDetails from "./google-file-details";
 import GoogleDriveFiles from "./google-drive-files";
 import ActionButton from "./action-button";
 import axios from "axios";
-import { toast } from "sonner";
 
 type Props = {
   nodeConnection: ConnectionProviderProps;
@@ -42,20 +41,27 @@ const ContentBasedOnTitle = ({
   const title = selectedNode.data.title;
 
   useEffect(() => {
-    const reqGoogle = async () => {
-      const response: { data: { message: { files: any } } } =
-        await axios.get("/api/drive");
+    if (title === "Google Drive") return;
 
-      if (response) {
-        toast.message(JSON.stringify(response.data.message.files[0]));
-        setFile(response.data.message);
-      } else {
-        toast.error("Something went wrong");
+    let cancelled = false;
+    const reqGoogle = async () => {
+      try {
+        const response = await axios.get("/api/drive");
+        const driveFile = response.data?.message?.files?.[0];
+        if (!cancelled && driveFile) {
+          setFile(driveFile);
+        }
+      } catch {
+        // Drive is optional; the node can still be configured without it.
       }
     };
 
     reqGoogle();
-  }, []);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [title, setFile]);
 
   const nodeConnectionType: any =
     nodeConnection[nodeMapper[title] as keyof ConnectionProviderProps];
@@ -70,7 +76,7 @@ const ContentBasedOnTitle = ({
             title === "Slack"
               ? "slackAccessToken"
               : title === "Discord"
-                ? "webhookUrl"
+                ? "webhookURL"
                 : title === "Notion"
                   ? "accessToken"
                   : ""

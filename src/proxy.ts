@@ -2,24 +2,34 @@ import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
 const isPublicRoute = createRouteMatcher([
   "/",
+  "/features",
+  "/integrations",
+  "/pricing",
+  "/automation-templates",
+  "/about",
+  "/contact",
+  "/docs(.*)",
+  "/blog(.*)",
+  "/privacy-policy",
+  "/terms-of-service",
   "/sign-in(.*)",
   "/sign-up(.*)",
   "/api/clerk-webhook",
+  "/api/webhooks/stripe",
+  "/api/health",
   "/api/drive-activity/notification",
   "/api/payment/success",
 ]);
 
 const isIgnoredRoute = createRouteMatcher([
-  "/api/auth/callback/discord",
-  "/api/auth/callback/notion",
-  "/api/auth/callback/slack",
   "/api/flow",
   "/api/cron/wait",
+  "/api/cron/drive",
 ]);
 
 export default clerkMiddleware(async (auth, req) => {
-  if (!isPublicRoute(req)) await auth.protect();
   if (isIgnoredRoute(req)) return;
+  if (!isPublicRoute(req)) await auth.protect();
 });
 
 export const config = {

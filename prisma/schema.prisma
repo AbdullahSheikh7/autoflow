@@ -25,8 +25,11 @@ model User {
 
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
+  creditsResetAt   DateTime @default(now())
   localGoogleId    String?  @unique
   googleResourceId String?  @unique
+  googleChannelToken     String?
+  googleChannelExpiresAt DateTime?
 
   LocalGoogleCredential LocalGoogleCredential?
   DiscordWebhook        DiscordWebhook[]
@@ -51,15 +54,17 @@ model LocalGoogleCredential {
 
 model DiscordWebhook {
   id          String        @id @default(uuid())
-  webhookId   String        @unique
-  url         String        @unique
+  webhookId   String
+  url         String
   name        String
   guildName   String
   guildId     String
-  channelId   String        @unique
+  channelId   String
   userId      String
   user        User          @relation(fields: [userId], references: [clerkId])
   connections Connections[]
+
+  @@index([userId])
 }
 
 model Slack {
@@ -67,8 +72,8 @@ model Slack {
 
   appId            String
   authedUserId     String
-  authedUserToken  String @unique
-  slackAccessToken String @unique
+  authedUserToken  String
+  slackAccessToken String
   botUserId        String
   teamId           String
   teamName         String
@@ -76,23 +81,27 @@ model Slack {
   userId      String
   user        User          @relation(fields: [userId], references: [clerkId])
   connections Connections[]
+
+  @@index([userId])
 }
 
 model Notion {
   id            String        @id @default(uuid())
-  accessToken   String        @unique
-  workspaceId   String        @unique
-  databaseId    String        @unique
-  workspaceName String        @unique
-  workspaceIcon String        @unique
+  accessToken   String
+  workspaceId   String
+  databaseId    String
+  workspaceName String
+  workspaceIcon String
   userId        String
   user          User          @relation(fields: [userId], references: [clerkId])
   connections   Connections[]
+
+  @@index([userId])
 }
 
 model Connections {
   id               String          @id @default(uuid())
-  type             String          @unique
+  type             String
   DiscordWebhook   DiscordWebhook? @relation(fields: [discordWebhookId], references: [id])
   discordWebhookId String?
   Notion           Notion?         @relation(fields: [notionId], references: [id])
@@ -101,6 +110,9 @@ model Connections {
   slackId          String?
   User             User?           @relation(fields: [userId], references: [clerkId])
   userId           String?
+
+  @@unique([userId, type])
+  @@index([userId])
 }
 
 model Workflows {
@@ -118,7 +130,28 @@ model Workflows {
   flowPath          String?
   cronPath          String?
   publish           Boolean? @default(false)
+  publishedAt       DateTime?
   description       String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
   User              User     @relation(fields: [userId], references: [clerkId])
   userId            String
+  runs              WorkflowRun[]
+
+  @@index([userId])
+}
+
+model WorkflowRun {
+  id          String    @id @default(uuid())
+  workflowId  String
+  workflow    Workflows @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  status      String
+  trigger     String?
+  message     String?
+  creditsUsed Int       @default(0)
+  startedAt   DateTime  @default(now())
+  finishedAt  DateTime?
+
+  @@index([workflowId])
+  @@index([startedAt])
 }

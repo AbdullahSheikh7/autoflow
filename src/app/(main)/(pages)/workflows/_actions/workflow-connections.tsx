@@ -1,8 +1,25 @@
 "use server";
 
 import { db } from "@/lib/db";
+import { ensureUser } from "@/lib/user";
 import { Option } from "@/store";
-import { auth, currentUser } from "@clerk/nextjs/server";
+import { auth } from "@clerk/nextjs/server";
+
+const requireUserId = async () => {
+  const { userId } = await auth();
+  if (!userId) throw new Error("Unauthorized");
+  return userId;
+};
+
+const requireWorkflowOwner = async (workflowId: string) => {
+  const userId = await requireUserId();
+  const workflow = await db.workflows.findFirst({
+    where: { id: workflowId, userId },
+    select: { id: true },
+  });
+  if (!workflow) throw new Error("Workflow not found");
+  return workflow.id;
+};
 
 export const getGoogleListener = async () => {
   const { userId } = await auth();
@@ -14,6 +31,7 @@ export const getGoogleListener = async () => {
       },
       select: {
         googleResourceId: true,
+        googleChannelExpiresAt: true,
       },
     });
 
@@ -26,96 +44,57 @@ export const onCreateNodeTemplate = async (
   type: string,
   workflowId: string,
   channels?: Option[],
-  accessToken?: string,
+  _accessToken?: string,
   notionDbId?: string,
 ) => {
+  const { userId } = await auth();
+  const id = await requireWorkflowOwner(workflowId);
+
   if (type === "Discord") {
     const response = await db.workflows.update({
-      where: {
-        id: workflowId,
-      },
-      data: {
-        discordTemplate: content,
-      },
+      where: { id },
+      data: { discordTemplate: content },
     });
 
-    if (response) {
-      return "Discord template saved";
-    }
+    if (response) return "Discord template saved";
   }
 
   if (type === "Slack") {
+    if (!userId) throw new Error("Unauthorized");
+    const slack = await db.slack.findFirst({
+      where: { userId },
+      select: { slackAccessToken: true },
+    });
+    if (!slack) throw new Error("Connect Slack before saving a template");
+
+    const channelIds = channels?.map((channel) => channel.value) ?? [];
+
     const response = await db.workflows.update({
-      where: {
-        id: workflowId,
-      },
+      where: { id },
       data: {
         slackTemplate: content,
-        slackAccessToken: accessToken,
+        slackAccessToken: slack.slackAccessToken,
+        ...(channels ? { slackChannels: { set: channelIds } } : {}),
       },
     });
 
-    if (response) {
-      const channelList = await db.workflows.findUnique({
-        where: {
-          id: workflowId,
-        },
-        select: {
-          slackChannels: true,
-        },
-      });
-
-      if (channelList) {
-        const nonDuplicated = channelList.slackChannels.filter(
-          (channel) => channel !== channels![0].value,
-        );
-
-        nonDuplicated!
-          .map((channel) => channel)
-          .forEach(async (channel) => {
-            await db.workflows.update({
-              where: {
-                id: workflowId,
-              },
-              data: {
-                slackChannels: {
-                  push: channel,
-                },
-              },
-            });
-          });
-
-        return "Slack template saved";
-      }
-
-      channels!
-        .map((channel) => channel.value)
-        .forEach(async (channel) => {
-          await db.workflows.update({
-            where: {
-              id: workflowId,
-            },
-            data: {
-              slackChannels: {
-                push: channel,
-              },
-            },
-          });
-        });
-
-      return "Slack template saved";
-    }
+    if (response) return "Slack template saved";
   }
 
   if (type === "Notion") {
+    if (!userId) throw new Error("Unauthorized");
+    const notion = await db.notion.findFirst({
+      where: { userId },
+      select: { accessToken: true, databaseId: true },
+    });
+    if (!notion) throw new Error("Connect Notion before saving a template");
+
     const response = await db.workflows.update({
-      where: {
-        id: workflowId,
-      },
+      where: { id },
       data: {
         notionTemplate: content,
-        notionAccessToken: accessToken,
-        notionDbId: notionDbId,
+        notionAccessToken: notion.accessToken,
+        notionDbId: notionDbId || notion.databaseId,
       },
     });
 
@@ -124,44 +103,46 @@ export const onCreateNodeTemplate = async (
 };
 
 export const onGetWorkflows = async () => {
-  const user = await currentUser();
-  if (user) {
-    const workflows = await db.workflows.findMany({
-      where: {
-        userId: user.id,
-      },
-    });
+  const userId = await requireUserId();
 
-    if (workflows) return workflows;
-  }
+  const workflows = await db.workflows.findMany({
+    where: { userId },
+    orderBy: { createdAt: "desc" },
+  });
+
+  return workflows;
 };
 
-export const onCreateWorkflow = async (name: string, description: string) => {
-  const user = await currentUser();
+export const onCreateWorkflow = async (
+  name: string,
+  description: string,
+): Promise<{ message: string; id?: string }> => {
+  const userId = await requireUserId();
+  await ensureUser();
 
-  if (user) {
-    const workflow = await db.workflows.create({
-      data: {
-        name,
-        description,
-        userId: user.id,
-      },
-    });
+  const workflow = await db.workflows.create({
+    data: {
+      name,
+      description,
+      userId,
+    },
+  });
 
-    if (workflow) return { message: "Workflow created" };
-    return { message: "Oops! Try again" };
-  }
+  if (workflow) return { message: "Workflow created", id: workflow.id };
+  return { message: "Oops! Try again" };
 };
 
 export const onGetNodeEdges = async (flowId: string) => {
-  const nodeEdges = await db.workflows.findUnique({
-    where: {
-      id: flowId,
-    },
+  const userId = await requireUserId();
+
+  const nodeEdges = await db.workflows.findFirst({
+    where: { id: flowId, userId },
     select: {
       nodes: true,
       edges: true,
       discordTemplate: true,
+      flowPath: true,
+      publish: true,
     },
   });
 

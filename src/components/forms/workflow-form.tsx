@@ -49,12 +49,19 @@ const WorkflowForm = ({ title, subtitle }: Props) => {
   const { setClose } = useModal();
 
   const handleSubmit = async (value: z.infer<typeof WorkflowFormSchema>) => {
-    const workflow = await onCreateWorkflow(value.name, value.description);
-    if (workflow) {
+    try {
+      const workflow = await onCreateWorkflow(value.name, value.description);
       toast.message(workflow.message);
-      router.refresh();
+
+      if (workflow.id) {
+        setClose();
+        router.push(`/workflows/editor/${workflow.id}`);
+      }
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not create workflow",
+      );
     }
-    setClose();
   };
 
   return (

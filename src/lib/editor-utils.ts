@@ -123,7 +123,6 @@ export const onConnections = async (
 ) => {
   if (editorState.editor.selectedNode.data.title === "Discord") {
     const connection = await getDiscordConnectionUrl();
-    console.log(connection);
     if (connection) {
       nodeConnection.setDiscordNode({
         webhookURL: connection.url,
@@ -144,11 +143,8 @@ export const onConnections = async (
         content: "",
       });
 
-      if (nodeConnection.notionNode.databaseId !== "") {
-        const response = await getNotionDatabase(
-          nodeConnection.notionNode.databaseId,
-          nodeConnection.notionNode.accessToken,
-        );
+      if (connection.databaseId) {
+        await getNotionDatabase(connection.databaseId, connection.accessToken);
       }
     }
   }
@@ -174,5 +170,10 @@ export const fetchBotSlackChannels = async (
   token: string,
   setSlackChannels: (slackChannels: Option[]) => void,
 ) => {
-  await listBotChannels(token)?.then((channels) => setSlackChannels(channels));
+  try {
+    const channels = await listBotChannels(token);
+    setSlackChannels(channels);
+  } catch (error) {
+    console.error("Could not load Slack channels:", error);
+  }
 };

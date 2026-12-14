@@ -2,107 +2,32 @@ import { CONNECTIONS } from "@/lib/constant";
 import React from "react";
 import ConnectionCard from "./_components/connection-card";
 import { currentUser } from "@clerk/nextjs/server";
-import { onDiscordConnect } from "./_actions/discord-connetion";
-import { onNotionConnect } from "./_actions/notion-connetion";
-import { onSlackConnect } from "./_actions/slack-connetion";
 import { getUserData } from "./_actions/get-user";
 import { ConnectionTypes } from "@/lib/types";
 
 type Props = {
-  searchParams?: Promise<{ [key: string]: string | undefined }>;
+  searchParams?: Promise<{ connected?: string; error?: string }>;
 };
 
 const Connections = async ({ searchParams }: Props) => {
-  const {
-    webhook_id,
-    webhook_name,
-    webhook_url,
-    guild_id,
-    guild_name,
-    channel_id,
-    access_token,
-    workspace_name,
-    workspace_icon,
-    workspace_id,
-    database_id,
-    app_id,
-    authed_user_id,
-    authed_user_token,
-    slack_access_token,
-    bot_user_id,
-    team_id,
-    team_name,
-  } = (await searchParams) ?? {
-    webhook_id: "",
-    webhook_name: "",
-    webhook_url: "",
-    guild_id: "",
-    guild_name: "",
-    channel_id: "",
-    access_token: "",
-    workspace_name: "",
-    workspace_icon: "",
-    workspace_id: "",
-    database_id: "",
-    app_id: "",
-    authed_user_id: "",
-    authed_user_token: "",
-    slack_access_token: "",
-    bot_user_id: "",
-    team_id: "",
-    team_name: "",
-  };
+  const { connected, error } = (await searchParams) ?? {};
 
   const user = await currentUser();
   if (!user) return null;
 
-  const onUserConnections = async () => {
-    await onDiscordConnect(
-      channel_id!,
-      webhook_id!,
-      webhook_name!,
-      webhook_url!,
-      user.id,
-      guild_name!,
-      guild_id!
-    );
-    await onNotionConnect(
-      access_token!,
-      workspace_id!,
-      workspace_icon!,
-      workspace_name!,
-      database_id!,
-      user.id
-    );
-    await onSlackConnect(
-      app_id!,
-      authed_user_id!,
-      authed_user_token!,
-      slack_access_token!,
-      bot_user_id!,
-      team_id!,
-      team_name!,
-      user.id
-    );
+  const userInfo = await getUserData();
 
-    const connections: Record<ConnectionTypes, boolean> = {
-      Discord: false,
-      Notion: false,
-      Slack: false,
-      "Google Drive": false,
-    };
-
-    const user_info = await getUserData(user.id);
-
-    user_info?.connections.map((connection) => {
-      connections[connection.type as ConnectionTypes] = true;
-      return (connections[connection.type as ConnectionTypes] = true);
-    });
-
-    return { ...connections, "Google Drive": true };
+  const connections: Record<ConnectionTypes, boolean> = {
+    Discord: false,
+    Notion: false,
+    Slack: false,
+    "Google Drive": Boolean(userInfo?.googleResourceId),
   };
 
-  const connections = await onUserConnections();
+  userInfo?.connections.forEach((connection) => {
+    const type = connection.type as ConnectionTypes;
+    if (type in connections) connections[type] = true;
+  });
 
   return (
     <div className="relative flex flex-col gap-4">
@@ -111,8 +36,18 @@ const Connections = async ({ searchParams }: Props) => {
       </h1>
       <div className="relative flex flex-col gap-4">
         <section className="flex flex-col gap-4 p-6 text-muted-foreground">
-          Connect all your apps directly from here. You may need to connect
-          these apps regularly to refresh verification
+          {connected && (
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-300">
+              {connected} connected successfully.
+            </div>
+          )}
+          {error && (
+            <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
+              Could not connect {error}. Please try again.
+            </div>
+          )}
+          Connect all your apps directly from here. You may need to reconnect
+          these apps periodically to refresh access.
           {CONNECTIONS.map((connection) => (
             <ConnectionCard
               description={connection.description}

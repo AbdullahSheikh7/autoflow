@@ -1,25 +1,18 @@
 "use server";
 
-import { db } from "@/lib/db";
-import { currentUser } from "@clerk/nextjs/server";
+import { ensureMonthlyCredits } from "@/lib/credits";
+import { ensureUser } from "@/lib/user";
 
 export const onPaymentDetails = async () => {
-  const user = await currentUser();
+  const user = await ensureUser();
 
   if (user) {
-    const connection = await db.user.findFirst({
-      where: {
-        clerkId: user.id,
-      },
-      select: {
-        tier: true,
-        credits: true,
-      },
-    });
+    const refreshed = await ensureMonthlyCredits(user.clerkId);
 
-    if (connection) {
-      return connection;
-    }
+    return {
+      credits: refreshed?.credits ?? "",
+      tier: refreshed?.tier ?? "",
+    };
   }
 
   return {

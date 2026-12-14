@@ -1,160 +1,60 @@
-import { postContentToWebhook } from "@/app/(main)/(pages)/connections/_actions/discord-connetion";
-import { onCreateNewPageInDatabase } from "@/app/(main)/(pages)/connections/_actions/notion-connetion";
-import { postMessageToSlack } from "@/app/(main)/(pages)/connections/_actions/slack-connetion";
 import { db } from "@/lib/db";
-import axios from "axios";
-import { headers } from "next/headers";
+import { ensureMonthlyCredits } from "@/lib/credits";
+import { runWorkflow } from "@/lib/workflow-executor";
 import { NextResponse } from "next/server";
 
-export const POST = async () => {
-  const headersList = await headers();
+export const runtime = "nodejs";
 
-  let channelResourceId;
+export const POST = async (req: Request) => {
+  const state = req.headers.get("x-goog-resource-state");
+  const resourceId = req.headers.get("x-goog-resource-id");
+  const channelToken = req.headers.get("x-goog-channel-token");
 
-  headersList.forEach((value, key) => {
-    if (key === "x-goog-resource-id") {
-      channelResourceId = value;
-    }
+  // Google sends a one-off "sync" notification when the channel is created.
+  if (state === "sync") {
+    return NextResponse.json({ ok: true });
+  }
+
+  if (!resourceId) {
+    return NextResponse.json(
+      { message: "Missing Google resource id" },
+      { status: 400 },
+    );
+  }
+
+  const user = await db.user.findFirst({
+    where: { googleResourceId: resourceId },
+    select: {
+      clerkId: true,
+      googleChannelToken: true,
+    },
   });
 
-  if (channelResourceId) {
-    const user = await db.user.findFirst({
-      where: {
-        googleResourceId: channelResourceId,
-      },
-      select: {
-        clerkId: true,
-        credits: true,
-      },
-    });
-
-    if (
-      user &&
-      (parseInt(user.credits!) > 0 || user?.credits === "Unlimited")
-    ) {
-      const workflow = await db.workflows.findMany({
-        where: {
-          userId: user.clerkId,
-        },
-      });
-
-      if (workflow) {
-        workflow.map(async (flow) => {
-          const flowPath = JSON.parse(flow.flowPath!);
-
-          let current = 0;
-
-          while (current < flowPath.length) {
-            if (flowPath[current] === "Discord") {
-              const discordMessage = await db.discordWebhook.findFirst({
-                where: {
-                  userId: flow.userId,
-                },
-                select: {
-                  url: true,
-                },
-              });
-
-              if (discordMessage) {
-                await postContentToWebhook(
-                  flow.discordTemplate!,
-                  discordMessage.url
-                );
-
-                flowPath.splice(flowPath[current], 1);
-              }
-            }
-
-            if (flowPath[current] === "Slack") {
-              const channels = flow.slackChannels.map((channel) => {
-                return {
-                  label: "",
-                  value: channel,
-                };
-              });
-
-              await postMessageToSlack(
-                flow.slackAccessToken!,
-                channels,
-                flow.slackTemplate!
-              );
-
-              flowPath.splice(flowPath[current], 1);
-            }
-
-            if (flowPath[current] === "Notion") {
-              await onCreateNewPageInDatabase(
-                flow.notionDbId!,
-                flow.notionAccessToken!,
-                JSON.parse(flow.notionTemplate!)
-              );
-
-              flowPath.splice(flowPath[current], 1);
-            }
-
-            if (flowPath[current] === "Wait") {
-              const res = await axios.put(
-                "https://api.cron-job.org/jobs",
-                {
-                  job: {
-                    url: `${process.env.NGROK_URI}/cron/wait?flow_id=${flow.id}`,
-                    enabled: true,
-                    schedule: {
-                      timezone: "Europe/Istanbul",
-                      expiresAt: 0,
-                      hours: [-1],
-                      mdays: [-1],
-                      minutes: ["*****"],
-                      months: [-1],
-                      wdays: [-1],
-                    },
-                  },
-                },
-                {
-                  headers: {
-                    Authorization: `Bearer ${process.env.CRON_JOB_KEY!}`,
-                    "Content-Type": "application/json",
-                  },
-                }
-              );
-
-              if (res) {
-                flowPath.splice(flowPath[current], 1);
-
-                const cronPath = await db.workflows.update({
-                  where: {
-                    id: flow.id,
-                  },
-                  data: {
-                    cronPath: JSON.stringify(flowPath),
-                  },
-                });
-
-                if (cronPath) break;
-              }
-
-              break;
-            }
-
-            current++;
-          }
-
-          await db.user.update({
-            where: {
-              clerkId: user.clerkId,
-            },
-            data: {
-              credits: `${parseInt(user.credits!) - 1}`,
-            },
-          });
-        });
-
-        return NextResponse.json(
-          { message: "Flow completed" },
-          { status: 200 }
-        );
-      }
-    }
+  // Unknown channels get a 200 so Google does not retry them forever.
+  if (!user) {
+    return NextResponse.json({ ok: true });
   }
-  return NextResponse.json({ message: "success" }, { status: 200 });
+
+  if (user.googleChannelToken && channelToken !== user.googleChannelToken) {
+    return NextResponse.json(
+      { message: "Invalid channel token" },
+      { status: 403 },
+    );
+  }
+
+  await ensureMonthlyCredits(user.clerkId);
+
+  const workflows = await db.workflows.findMany({
+    where: { userId: user.clerkId, publish: true },
+  });
+
+  // Run sequentially so credit updates cannot race each other.
+  for (const flow of workflows) {
+    await runWorkflow(flow, `Google Drive (${state ?? "change"})`);
+  }
+
+  return NextResponse.json(
+    { message: "Flow completed", workflows: workflows.length },
+    { status: 200 },
+  );
 };

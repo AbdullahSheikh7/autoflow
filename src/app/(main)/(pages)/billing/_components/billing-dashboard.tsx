@@ -6,29 +6,42 @@ import { useEffect, useState } from "react";
 import SubscriptionCard from "./subscription-card";
 import CreditTracker from "./credit-tracker";
 import Stripe from "stripe";
+import { toast } from "sonner";
 
 const BillingDashboard = () => {
   const { credits, tier } = useBilling();
+  const numericCredits = Number.parseInt(credits, 10);
+  const safeCredits = Number.isFinite(numericCredits) ? numericCredits : 0;
   const [stripeProducts, setStripeProducts] = useState<Stripe.Price[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
 
   const onStripeProducts = async () => {
     setLoading(true);
-    const { data } = await axios.get("/api/payment");
-    if (data) {
-      setStripeProducts(data);
+    try {
+      const { data } = await axios.get("/api/payment");
+      if (Array.isArray(data)) {
+        setStripeProducts(data);
+      }
+    } catch {
+      toast.error("Could not load billing plans");
+    } finally {
       setLoading(false);
     }
   };
 
   const onPayment = async (id: string) => {
-    const { data } = await axios.post(
-      "/api/payment",
-      { priceId: id },
-      { headers: { "Content-Type": "application/json" } }
-    );
-
-    window.location.assign(data);
+    try {
+      const { data } = await axios.post(
+        "/api/payment",
+        { priceId: id },
+        { headers: { "Content-Type": "application/json" } },
+      );
+      if (typeof data === "string" && data) {
+        window.location.assign(data);
+      }
+    } catch {
+      toast.error("Could not start checkout");
+    }
   };
 
   useEffect(() => {
@@ -65,7 +78,7 @@ const BillingDashboard = () => {
               products={stripeProducts}
             />
           </div>
-          <CreditTracker tier={tier} credits={parseInt(credits)} />
+          <CreditTracker tier={tier} credits={safeCredits} />
         </>
       )}
     </>

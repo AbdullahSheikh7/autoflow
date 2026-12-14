@@ -224,7 +224,7 @@ const EditorCanvas = ({ id }: Props) => {
             ) : (
               <ReactFlow
                 colorMode={theme as ThemeType}
-                className="w-[300px]"
+                className="w-full"
                 onDrop={onDrop}
                 onDragOver={onDragOver}
                 nodes={state.editor.elements}

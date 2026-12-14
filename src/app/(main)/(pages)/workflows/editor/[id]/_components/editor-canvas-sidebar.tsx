@@ -38,20 +38,24 @@ const EditorCanvasSidebar = ({ nodes }: Props) => {
   const { nodeConnection } = useConnection();
   const { googleFile, setSlackChannels } = useAutoflowStore();
 
+  const selectedNodeId = state.editor.selectedNode.id;
+  const selectedNodeTitle = state.editor.selectedNode.data.title;
+
   useEffect(() => {
     if (state) {
       onConnections(nodeConnection, state, googleFile);
     }
-  }, [state]);
+    // Only refetch when the selected node changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedNodeId, selectedNodeTitle]);
+
+  const slackToken = nodeConnection.slackNode.slackAccessToken;
 
   useEffect(() => {
-    if (nodeConnection.slackNode.slackAccessToken) {
-      fetchBotSlackChannels(
-        nodeConnection.slackNode.slackAccessToken,
-        setSlackChannels
-      );
+    if (slackToken) {
+      fetchBotSlackChannels(slackToken, setSlackChannels);
     }
-  }, [nodeConnection]);
+  }, [slackToken, setSlackChannels]);
 
   return (
     <aside className="flex-1 overflow-hidden">
@@ -66,11 +70,15 @@ const EditorCanvasSidebar = ({ nodes }: Props) => {
           className="flex flex-col gap-4 p-4 overflow-scroll"
         >
           {Object.entries(EditorCanvasDefaultCardTypes)
-            .filter(
-              ([_, cardType]) =>
-                (!nodes.length && cardType.type === "Trigger") ||
-                (nodes.length && cardType.type === "Action")
-            )
+            .filter(([cardKey, cardType]) => {
+              const supportedActions = ["Slack", "Discord", "Notion", "Wait"];
+              if (!nodes.length) {
+                return cardType.type === "Trigger";
+              }
+              return (
+                cardType.type === "Action" && supportedActions.includes(cardKey)
+              );
+            })
             .map(([cardKey, cardValue]) => (
               <Card
                 key={cardKey}
